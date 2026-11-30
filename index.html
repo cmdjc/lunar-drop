@@ -468,9 +468,21 @@ function predict() {
 
 /* ───────────────────────── terrain ───────────────────────── */
 let LIFT = 0;
+// Drop below the tangent plane at x = 0. Past the limb there is no ground at all (space), so nothing
+// can come to rest on a phantom floor off the side of the Moon.
+const OFF_MOON = -1e9;
 function curv(x) {
-  const dx = Math.min(Math.abs(x), RM);
+  const dx = Math.abs(x);
+  if (dx >= RM) return OFF_MOON;
   return -dx * dx / (RM + Math.sqrt(RM * RM - dx * dx));
+}
+// Drop sites wander from impact to impact but stay on the near side, where "down" is still close to
+// vertical in this side view: a site that would leave ±SITE_LIM is reflected back toward the centre.
+const SITE_LIM = 0.25 * RM;
+function nextSite(x, D) {
+  let nx = x + (Math.random() * 2 - 1) * 0.6 * D;
+  if (Math.abs(nx) > SITE_LIM) nx = Math.sign(nx) * (2 * SITE_LIM - Math.abs(nx));
+  return clamp(nx, -SITE_LIM, SITE_LIM);
 }
 function craterOne(c, x) {
   const e = c.e; if (e <= 0) return 0;
@@ -770,7 +782,7 @@ function impact() {
   state.phase = 'idle';
   state.fall = null;
   state.aftermath = ev;
-  state.nextX = x + (Math.random() * 2 - 1) * 0.6 * D;
+  state.nextX = nextSite(x, D);
   if (p.outcome === 'shatter') {
     // the Moon view takes over the camera
     state.aftermath = null;
@@ -1025,7 +1037,7 @@ function update(dt) {
       const t = et - q.t0; if (t < 0) { alive++; continue; }
       const px = q.x0 + q.vx * t, py = q.y0 + q.vy * t - 0.5 * G * t * t;
       q.px = px; q.py = py; q.t = t;
-      if (t > q.T * 0.5 && py <= groundY(px)) q.alive = false; else alive++;
+      if ((t > q.T * 0.5 && py <= groundY(px)) || t > 3 * q.T) q.alive = false; else alive++;
     }
     ev.alive = alive;
     if (ev.age > 16 && alive === 0 && ev.realAge > 5 && (!pr || pr.done)) { ev.done = true; c.e = 1; c.heat = 0; }
@@ -1775,7 +1787,7 @@ requestAnimationFrame(frame);
 
 // test hook (read by tests/; not used by the page itself)
 window.LunarDrop = {
-  state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, rebuildMoon, refreshUI, makeFragments,
+  state, predict, computeFall, craterWidth, groundY, dropNow, impact, skip, resetSurface, rebuildMoon, refreshUI, makeFragments,
   get astShape() { return astShape; },
   constants: { G, RM, MU, DMAX, U_BIND },
 };
