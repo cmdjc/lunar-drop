@@ -45,3 +45,23 @@ test('a 1,000 km stony asteroid at 30 km/s shatters the Moon without errors', as
   await page.screenshot({ path: path.join(__dirname, '..', 'test-results', 'shatter.png') });
   assert.deepEqual(errors.map(String), []);
 });
+
+test('the broken Moon locks the controls and offers Rebuild, which restores it so a car can drop again', async () => {
+  // continues from the shattered Moon above
+  assert.equal(await page.isVisible('#drop'), false);
+  assert.equal(await page.isVisible('#rebuild'), true);
+  assert.equal(await page.isEnabled('#rebuild'), true);
+  assert.equal(await page.isEnabled('#reset'), false);
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'rebuild');
+  await page.click('#rebuild');
+  await page.waitForFunction(() => window.LunarDrop.state.moon === null, null, { timeout: 10000 });
+  assert.equal(await page.isVisible('#drop'), true);
+  assert.equal(await page.isVisible('#rebuild'), false);
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'drop');
+  assert.match(await page.textContent('#live'), /The Moon is whole again\./);
+  await page.click('#picker [data-v=car]');
+  await page.evaluate(() => { window.LunarDrop.state.height = 100; window.LunarDrop.refreshUI(); });
+  await page.click('#drop');
+  await page.waitForFunction(() => window.LunarDrop.state.craters.length === 1, null, { timeout: 15000 });
+  assert.deepEqual(errors.map(String), []);
+});

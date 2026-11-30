@@ -7,7 +7,7 @@ Branch: `feat/moon-break`
 - [x] Task 1: Test infrastructure and `window.LunarDrop` test hook
 - [x] Task 2: Shatter threshold, outcome, readouts and 1,000 km diameter slider
 - [x] Task 3: Shatter scene: state, camera pull-back, whole-Moon renderer
-- [ ] Task 4: Rebuild the Moon: button swap, input lockout, reassembly, reset
+- [x] Task 4: Rebuild the Moon: button swap, input lockout, reassembly, reset
 
 All tasks edit `index.html`, so they run **sequentially** (1 → 2 → 3 → 4). No parallel tasks.
 
