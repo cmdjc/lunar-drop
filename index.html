@@ -146,7 +146,7 @@ input[type=range]:focus-visible{outline-offset:0}
         <div class="sub">
           <label class="lbl" for="diam">Diameter <output id="diamOut" for="diam"></output></label>
           <input type="range" id="diam" min="0" max="1000" step="1">
-          <div class="ticks"><span>1 m</span><span>100 m</span><span>10 km</span></div>
+          <div class="ticks"><span>1 m</span><span>1 km</span><span>1,000 km</span></div>
         </div>
         <div class="sub">
           <div class="lbl" id="shapeLbl">Shape</div>
@@ -207,6 +207,7 @@ input[type=range]:focus-visible{outline-offset:0}
 /* ───────────────────────── constants ───────────────────────── */
 const G = 1.62, RM = 1737400, MU = G * RM * RM, DMAX = 600000;
 const MOON_MASS = 7.342e22;
+const U_BIND = 1.24e29; // J, gravitational binding energy of the Moon
 const ACC = '#ff5a1f', ACC_RGB = [255, 90, 31];
 const INK = '#111';
 
@@ -293,6 +294,12 @@ function fmtTNT(E) {
   if (t < 1e9) return '≈ ' + fmtNum(t / 1e6, 2) + ' Mt TNT';
   if (t < 1e12) return '≈ ' + fmtNum(t / 1e9, 2) + ' Gt TNT';
   return '≈ ' + pow10(t / 1e9, 2, ' Gt TNT');
+}
+function fmtEnergyNote(E) {
+  const r = E / U_BIND;
+  if (r < 0.01) return fmtTNT(E);
+  if (r < 1) return (sig(r * 100, 2) >= 100 ? '99.9' : fmtNum(r * 100, 2)) + '% of Moon-breaking energy'; // never round a non-shatter up to 100%
+  return (r < 1e6 ? fmtNum(r, 2) : pow10(r, 2)) + '× Moon-breaking energy';
 }
 function fmtMass(m) {
   let s = m < 1e6 ? fmtNum(m, 3) + ' kg' : pow10(m, 2, ' kg');
@@ -444,13 +451,14 @@ function predict() {
   const D = craterWidth(E, obj.w);
   const hot = v >= 1000 || E >= 1e15;
   let outcome = 'rest';
-  if (hot) {
+  if (E >= U_BIND) outcome = 'shatter';
+  else if (hot) {
     const vap = state.sel === 'asteroid' ? matOf(a.mat).vap : 2000;
     if (state.sel === 'asteroid' && a.mat === 'pasta') outcome = 'punch';
     else outcome = v >= vap ? 'vapor' : 'embed';
   }
   const ax = Math.max(v / 1000, Math.cbrt(E / 1e15));
-  const I = hot ? clamp(0.3 + 0.35 * Math.log10(Math.max(ax, 1)), 0.3, 1) : 0;
+  const I = outcome === 'shatter' ? 1 : hot ? clamp(0.3 + 0.35 * Math.log10(Math.max(ax, 1)), 0.3, 1) : 0;
   predKey = key;
   predCache = { obj, fall, v, E, D, hot, I, outcome, h: state.height };
   return predCache;
@@ -707,10 +715,11 @@ function impact() {
   const x = f.x, y0 = groundY(x);
   const D = p.D, R = D / 2, d = 0.2 * D, rim = 0.04 * D;
   const hot = p.hot, I = p.I;
-  const crater = { x, R, d, rim, e: REDUCED ? 1 : 0, heat: hot ? 1 : 0, I, pool: hot ? (p.outcome === 'vapor' ? 0.28 : 0.12) : 0 };
+  const vaporLike = p.outcome === 'vapor' || p.outcome === 'shatter'; // shatter: interim until the shatter scene lands
+  const crater = { x, R, d, rim, e: REDUCED ? 1 : 0, heat: hot ? 1 : 0, I, pool: hot ? (vaporLike ? 0.28 : 0.12) : 0 };
   const idx = state.craters.length;
   // ejecta
-  const n = p.outcome === 'vapor' ? 110 : 70;
+  const n = vaporLike ? 110 : 70;
   const ej = []; let maxT = 0;
   for (let i = 0; i < n; i++) {
     const side = Math.random() < .5 ? -1 : 1;
@@ -724,12 +733,12 @@ function impact() {
   const ejRate = state.mode === 'watch' ? Math.max(maxT, 1e-6) / 2.5 : 1;
   const ev = {
     x, y0, R, D, d, hot, I, outcome: p.outcome, obj: o, age: 0, realAge: 0, s: 1, ejRate, ej, crater, done: false,
-    plume: p.outcome === 'vapor' ? Array.from({ length: 16 }, (_, i) => ({ dx: (Math.random() - .5) * 0.9, rise: 0.8 + Math.random() * 2.2, sz: .5 + Math.random() * .8, delay: Math.random() * .4 })) : null,
+    plume: vaporLike ? Array.from({ length: 16 }, (_, i) => ({ dx: (Math.random() - .5) * 0.9, rise: 0.8 + Math.random() * 2.2, sz: .5 + Math.random() * .8, delay: Math.random() * .4 })) : null,
     rays: Array.from({ length: 18 }, (_, i) => ({ a: Math.PI * (0.06 + 0.88 * i / 17) + (Math.random() - .5) * 0.12, l: .6 + Math.random() * .6 })),
   };
   state.craters.push(crater);
   state.events.push(ev);
-  if (p.outcome !== 'vapor') {
+  if (!vaporLike) {
     state.bodies.push({ obj: o, x, idx, base: y0, kind: p.outcome === 'punch' ? 'punch' : 'body', frac: p.outcome === 'embed' ? 0.4 : 0.15, crater, ev, t: 0, sinkL: Math.max(8 * o.h, 2 * d) });
     if (state.bodies.length > 80) state.bodies.shift();
   }
@@ -743,7 +752,7 @@ function impact() {
   announce(p, o);
 }
 
-const OUTCOME_TEXT = { vapor: 'vaporizes', embed: 'embeds, glowing', punch: 'punches through', rest: '' };
+const OUTCOME_TEXT = { shatter: 'shatters the Moon', vapor: 'vaporizes', embed: 'embeds, glowing', punch: 'punches through', rest: '' };
 function announce(p, o) {
   const msg = `${o.name} hit at ${fmtSpeed(p.v)} with ${fmtEnergy(p.E)}. Crater ${fmtLen(p.D, 2)} wide.` + (p.hot ? ` It ${OUTCOME_TEXT[p.outcome].replace('embeds, glowing', 'embeds, glowing hot')}.` : '');
   $('live').textContent = msg;
@@ -1320,10 +1329,10 @@ $('reshape').addEventListener('click', () => { state.ast.seed = (state.ast.seed 
 
 const hS = $('height'), dS = $('diam'), vS = $('vin');
 hS.value = Math.round(Math.log10(state.height) / 6 * 1000);
-dS.value = Math.round(Math.log10(state.ast.d) / 4 * 1000);
+dS.value = Math.round(Math.log10(state.ast.d) / 6 * 1000);
 vS.value = Math.round(Math.sqrt(state.ast.v0 / 30000) * 1000);
 hS.addEventListener('input', () => { state.height = sig(Math.pow(10, 6 * hS.value / 1000), 2); touched(); });
-dS.addEventListener('input', () => { state.ast.d = sig(Math.pow(10, 4 * dS.value / 1000), 2); touched(); });
+dS.addEventListener('input', () => { state.ast.d = sig(Math.pow(10, 6 * dS.value / 1000), 2); touched(); });
 vS.addEventListener('input', () => { const t = vS.value / 1000; state.ast.v0 = t === 0 ? 0 : sig(30000 * t * t, 2); touched(); });
 $('layers').addEventListener('change', e => { state.layers = e.target.checked; });
 $('refs').addEventListener('change', e => { state.refs = e.target.checked; });
@@ -1365,7 +1374,7 @@ function refreshUI() {
   $('roSpeedBox').classList.toggle('hot', p.hot);
   $('roSpeedN').textContent = p.hot ? OUTCOME_TEXT[p.outcome] : (p.v < 3 ? 'a gentle bump' : p.v < 100 ? 'thud' : 'very much a crash');
   $('roEnergy').textContent = fmtEnergy(p.E);
-  $('roEnergyN').textContent = fmtTNT(p.E);
+  $('roEnergyN').textContent = fmtEnergyNote(p.E);
   $('roCrater').textContent = fmtLen(p.D, 2);
   $('roCraterN').textContent = `depth ${fmtLen(0.2 * p.D, 2)}`;
   iconFor(pickBtns.asteroid.querySelector('canvas'), astObjForIcon());
@@ -1382,7 +1391,7 @@ requestAnimationFrame(frame);
 window.LunarDrop = {
   state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, refreshUI,
   get astShape() { return astShape; },
-  constants: { G, RM, MU, DMAX },
+  constants: { G, RM, MU, DMAX, U_BIND },
 };
 })();
 </script>
