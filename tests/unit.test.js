@@ -211,3 +211,147 @@ test('reduced motion shows the final separated layout at once, without drift', (
   step(2);
   fr.forEach((f, i) => assert.deepEqual([f.cx, f.cy, f.rot], before[i]));
 });
+
+// ── Task 4: rebuild the Moon ──
+
+const fragDist = fr => fr.map(f => Math.hypot(f.cx - f.x0, f.cy - f.y0));
+
+test('while the Moon is broken the controls are locked, Rebuild replaces Drop and D does nothing', () => {
+  const { api, els, key } = shatter();
+  assert.equal(els.controls.disabled, true);
+  assert.equal(els.reset.disabled, true);
+  assert.equal(els.drop.disabled, true);
+  assert.equal(els.drop.hidden, true);
+  assert.equal(els.rebuild.hidden, false);
+  assert.equal(els.rebuild.disabled, false);
+  key('d'); key('D');
+  assert.equal(api.state.phase, 'idle');
+  assert.equal(api.state.fall, null);
+});
+
+test('rebuilding restores the Moon, clears the surface and restores the controls', () => {
+  const { api, els, click, step } = shatter();
+  step(4);
+  click('rebuild');
+  step(3);
+  assert.equal(api.state.moon, null);
+  assert.equal(api.state.craters.length, 0);
+  assert.equal(api.state.bodies.length, 0);
+  assert.equal(api.state.events.length, 0);
+  assert.equal(api.state.drops, 0);
+  assert.equal(api.state.nextX, 0);
+  assert.equal(els.controls.disabled, false);
+  assert.equal(els.reset.disabled, false);
+  assert.equal(els.drop.disabled, false);
+  assert.equal(els.drop.hidden, false);
+  assert.equal(els.rebuild.hidden, true);
+  assert.equal(els.log.innerHTML, '');
+  assert.equal(els.count.textContent, '');
+  assert.match(els.live.textContent, /The Moon is whole again\./);
+});
+
+test('midway through the rebuild the fragments are closing in on their original places', () => {
+  const { api, click, step } = shatter();
+  step(4);
+  const before = fragDist(api.state.moon.fragments);
+  click('rebuild');
+  step(1.2);
+  assert.equal(api.state.moon.phase, 'rebuilding');
+  const mid = fragDist(api.state.moon.fragments);
+  mid.forEach((d, i) => assert.ok(d < before[i] && d > 0, `fragment ${i}: ${before[i]} -> ${d}`));
+});
+
+test('the rebuild ends with every fragment back in place and unrotated', () => {
+  const { api, click, step } = shatter();
+  step(4);
+  const fr = api.state.moon.fragments;
+  click('rebuild');
+  step(2.45);
+  assert.equal(api.state.moon.phase, 'rebuilding');
+  fr.forEach((f, i) => {
+    assert.ok(Math.hypot(f.cx - f.x0, f.cy - f.y0) < 1e-3 * api.constants.RM, `fragment ${i} not home`);
+    assert.ok(Math.abs(f.rot) < 1e-3, `fragment ${i} still rotated`);
+  });
+});
+
+test('R (either case) triggers the rebuild', () => {
+  for (const k of ['r', 'R']) {
+    const { api, key, step } = shatter();
+    step(3);
+    key(k);
+    assert.equal(api.state.moon.phase, 'rebuilding');
+    step(3);
+    assert.equal(api.state.moon, null);
+  }
+});
+
+test('R does nothing while the Moon is whole', () => {
+  const { api, key, els } = loadGame();
+  key('r');
+  assert.equal(api.state.moon, null);
+  assert.equal(els.drop.hidden, false);
+});
+
+test('a rebuild during the crack phase completes cleanly', () => {
+  const { api, els, click, step } = shatter();
+  step(1);
+  assert.ok(api.state.moon.t < 2.1);
+  click('rebuild');
+  step(1.2);
+  assert.equal(api.state.moon.phase, 'rebuilding');
+  assert.ok(api.state.moon.t < 2.1, 'the break-up should not carry on during the rebuild');
+  for (const f of api.state.moon.fragments) assert.ok([f.cx, f.cy, f.rot].every(Number.isFinite));
+  step(1.8);
+  assert.equal(api.state.moon, null);
+  assert.equal(els.drop.hidden, false);
+  assert.equal(els.controls.disabled, false);
+});
+
+test('pressing Rebuild again while rebuilding does not restart it', () => {
+  const { api, click, key, step } = shatter();
+  step(4);
+  click('rebuild');
+  step(1.5);
+  click('rebuild'); key('r');
+  step(1.1);
+  assert.equal(api.state.moon, null);
+});
+
+test('resetSurface while the Moon is broken routes through the rebuild', () => {
+  const { api, els, step } = shatter();
+  step(3);
+  api.resetSurface();
+  assert.equal(api.state.moon.phase, 'rebuilding');
+  step(3);
+  assert.equal(api.state.moon, null);
+  assert.equal(api.state.craters.length, 0);
+  assert.equal(els.controls.disabled, false);
+});
+
+test('a normal drop works after a rebuild', () => {
+  const { api, click, step, pick } = shatter();
+  click('rebuild');
+  step(3);
+  pick('picker', 'car');
+  api.state.height = 100; api.refreshUI();
+  click('drop');
+  assert.equal(api.state.phase, 'falling');
+  step(10);
+  assert.equal(api.state.craters.length, 1);
+});
+
+test('reduced motion: the rebuild is instant', () => {
+  const { api, els, click } = shatter({ reducedMotion: true });
+  click('rebuild');
+  assert.equal(api.state.moon, null);
+  assert.equal(els.drop.hidden, false);
+  assert.equal(els.rebuild.hidden, true);
+  assert.match(els.live.textContent, /The Moon is whole again\./);
+});
+
+test('rebuildMoon is exposed on the test hook and is a no-op when the Moon is whole', () => {
+  const { api } = loadGame();
+  assert.equal(typeof api.rebuildMoon, 'function');
+  api.rebuildMoon();
+  assert.equal(api.state.moon, null);
+});
