@@ -34,7 +34,7 @@ button,input{font:inherit;color:inherit}
 .panel header p{margin:0 0 18px;color:var(--mute);font-size:13.5px;line-height:1.4}
 fieldset{border:0;margin:0;padding:0;min-width:0}
 fieldset:disabled{opacity:1}
-fieldset:disabled .sec,fieldset:disabled .row,fieldset:disabled .actions .ghost{opacity:.42;transition:opacity .2s}
+fieldset:disabled .sec,fieldset:disabled .row,.actions .ghost:disabled{opacity:.42;transition:opacity .2s}
 .sec{margin:0 0 18px}
 .lbl{display:flex;justify-content:space-between;align-items:baseline;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.09em;color:var(--mute);margin:0 0 8px}
 .lbl output,.lbl .val{font-size:14px;text-transform:none;letter-spacing:0;color:var(--ink);font-weight:600}
@@ -184,12 +184,14 @@ input[type=range]:focus-visible{outline-offset:0}
         <label class="switch"><input type="checkbox" id="refs" checked> Scale references</label>
       </div>
 
-      <div class="actions">
-        <button type="button" class="btn ghost" id="reset">Reset surface</button>
-        <button type="button" class="btn primary" id="drop">Drop</button>
-      </div>
     </fieldset>
-    <div class="kbd">Press <b>D</b> to drop · <b>Esc</b> skips a long fall</div>
+    <!-- outside the fieldset so Rebuild stays enabled while the controls are locked; setDisabled() handles Reset and Drop -->
+    <div class="actions">
+      <button type="button" class="btn ghost" id="reset">Reset surface</button>
+      <button type="button" class="btn primary" id="drop">Drop</button>
+      <button type="button" class="btn primary" id="rebuild" hidden>Rebuild the Moon</button>
+    </div>
+    <div class="kbd" id="kbd">Press <b>D</b> to drop · <b>Esc</b> skips a long fall</div>
 
     <section class="log" aria-labelledby="logLbl">
       <div class="lbl" id="logLbl">Impact log <span class="val" id="count"></span></div>
@@ -538,7 +540,14 @@ function updateCamera(dt) {
   if (!cam.init) { cam.x = t.x; cam.y = t.y; cam.logV = Math.log(t.V); cam.focusR = t.R; cam.focusW = t.w; cam.init = true; }
   const k = state.phase === 'falling' ? 9 : state.moon ? 3.6 : 3.2;
   const a = 1 - Math.exp(-k * dt), b = 1 - Math.exp(-Math.max(k, 5) * dt);
+  const V0 = Math.exp(cam.logV);
   cam.logV += (Math.log(t.V) - cam.logV) * a;
+  if (cam.ret) {
+    // returning from the whole-Moon view: shrink the position offset with the zoom so the surface stays in frame
+    const r = Math.exp(cam.logV) / V0;
+    cam.x = t.x + (cam.x - t.x) * r; cam.y = t.y + (cam.y - t.y) * r;
+    if (state.moon || state.phase === 'falling' || Math.abs(cam.logV - Math.log(t.V)) < 0.02) cam.ret = false;
+  }
   cam.x += (t.x - cam.x) * b;
   cam.y += (t.y - cam.y) * b;
   cam.focusR = Math.exp(lerp(Math.log(cam.focusR), Math.log(t.R), a));
@@ -762,8 +771,8 @@ function impact() {
     state.moon = { phase: 'shattering', t: 0, seed, impactX: x, fragments: g.fragments, cracks: g.cracks, crackMax: g.crackMax, debris: makeDebris(seed, g) };
     updateMoon(0);
   }
-  setDisabled(false);
   announce(p, o);
+  if (state.moon) setBroken(true); else setDisabled(false);
 }
 
 /* ───────────────────────── shattered Moon ───────────────────────── */
@@ -898,8 +907,42 @@ function carveFragments(fragments) {
   }
 }
 
+// Rebuild: the pieces ease home over REBUILD_T (the break-up clock m.t stops), the crater heals,
+// then the surface is reset and the intact disc hands back to the terrain as the camera zooms in.
+const REBUILD_T = 2.5;
+function rebuildMoon() {
+  const m = state.moon;
+  if (!m || m.phase === 'rebuilding') return;
+  m.phase = 'rebuilding'; m.rt = 0;
+  const home = makeFragments(m.seed, m.impactX); // uncarved outlines
+  m.fragments.forEach((f, i) => { f.from = { cx: f.cx, cy: f.cy, rot: f.rot, pts: f.pts.map(q => q.slice()) }; f.home = home[i].pts; });
+  if (REDUCED) finishRebuild(); else updateMoon(0);
+}
+function finishRebuild() {
+  clearSurface();
+  state.moon = null;
+  mend = REDUCED ? null : { fade: 0 };
+  cam.ret = true;
+  setBroken(false);
+  $('live').textContent = 'The Moon is whole again.';
+}
+// Glow, cracks, debris and impact effects fade out over the first part of a rebuild (1 otherwise).
+const rebuildFade = () => { const m = state.moon; return m && m.phase === 'rebuilding' ? 1 - smooth(0, 0.6, m.rt / REBUILD_T) : 1; };
+let mend = null; // after a rebuild: keep drawing the intact disc until the camera is back below the hand-over scale
+
 function updateMoon(dt) {
   const m = state.moon;
+  if (m.phase === 'rebuilding') {
+    m.rt += dt;
+    const e = easeInOut(clamp(m.rt / REBUILD_T, 0, 1));
+    for (const f of m.fragments) {
+      const a = f.from;
+      f.cx = lerp(a.cx, f.x0, e); f.cy = lerp(a.cy, f.y0, e); f.rot = lerp(a.rot, 0, e);
+      f.pts.forEach((q, i) => { q[0] = lerp(a.pts[i][0], f.home[i][0], e); q[1] = lerp(a.pts[i][1], f.home[i][1], e); });
+    }
+    if (m.rt >= REBUILD_T) finishRebuild();
+    return;
+  }
   m.t += dt;
   const k = REDUCED ? driftK(10, DRIFT_TAU) : driftK(m.t - SEP_T, DRIFT_TAU);
   for (const f of m.fragments) {
@@ -925,10 +968,14 @@ function announce(p, o) {
 
 function resetSurface() {
   if (state.phase === 'falling') return;
+  if (state.moon) { rebuildMoon(); return; } // a broken Moon is reset by rebuilding it
+  clearSurface();
+  $('live').textContent = 'Surface reset. The Moon is pristine again.';
+}
+function clearSurface() {
   state.craters.length = 0; state.bodies.length = 0; state.events.length = 0;
   state.nextX = 0; state.aftermath = null; state.drops = 0;
   $('log').innerHTML = ''; $('logEmpty').hidden = false; $('count').textContent = '';
-  $('live').textContent = 'Surface reset. The Moon is pristine again.';
 }
 
 /* ───────────────────────── update ───────────────────────── */
@@ -987,6 +1034,11 @@ function update(dt) {
   const showSkip = state.phase === 'falling' && (state.fall.pred.fall.T - state.fall.tSim) / state.fall.base > 3;
   if (sk.hidden === showSkip) sk.hidden = !showSkip;
   updateCamera(dt);
+  if (mend) {
+    // zooming back to a view below the hand-over scale ends it; a wide hover view fades to terrain once settled
+    if (state.moon || Math.exp(cam.logV) < 0.8 * RM) mend = null;
+    else if (Math.abs(cam.logV - Math.log(camTarget().V)) < 0.03 && (mend.fade += dt / 0.6) >= 1) mend = null;
+  }
 }
 function skip() {
   if (state.phase !== 'falling') return;
@@ -1320,7 +1372,7 @@ function drawEvents() {
           const px = cx + pf.dx * Rp * (0.6 + e), py = cy - Rp * (0.2 + pf.rise * e * 1.2);
           const r = Math.max(3, Rp * pf.sz * (0.15 + 0.6 * e));
           const al = (1 - k) * 0.9;
-          ctx.globalAlpha = al;
+          ctx.globalAlpha = al * rebuildFade();
           ctx.fillStyle = mixRGB([255, 214, 190], [250, 250, 250], clamp(t / 2.5, 0, 1));
           ctx.strokeStyle = mixRGB(ACC_RGB, [160, 160, 160], clamp(t / 2.5, 0, 1));
           ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1407,9 +1459,12 @@ function draw() {
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
   ctx.save();
   if (state.shake > 0.05) ctx.translate((Math.random() - .5) * state.shake * 2, (Math.random() - .5) * state.shake * 2);
-  const moonView = state.moon && Math.exp(cam.logV) >= 0.8 * RM;
+  const wideView = Math.exp(cam.logV) >= 0.8 * RM;
+  const moonView = state.moon && wideView;
+  const wholeA = !state.moon && mend && wideView ? 1 - mend.fade : 0;
+  const discOnly = moonView || wholeA >= 1;
   if (moonView) drawMoon();
-  else {
+  else if (!discOnly) {
     computeColumns();
     if (state.refs) drawProps();
     drawBodies('body');
@@ -1419,38 +1474,59 @@ function draw() {
     if (state.layers) drawLayerLabels();
     drawFaller();
   }
+  if (wholeA > 0) drawWholeMoon(wholeA);
+  ctx.globalAlpha = rebuildFade();
   drawEvents();
+  ctx.globalAlpha = 1;
   ctx.restore();
   drawRuler();
   drawScaleBar();
-  if (!moonView) drawHorizonNote();
+  if (!discOnly) drawHorizonNote();
+}
+
+// The terrain grey the disc must match at the hand-over scale, and the light grey of the wide view.
+const handoverGrey = () => state.layers ? 167 : 214;
+// Moon disc outline with craters pressed in (dent scales them), filled grey g.
+function drawDisc(g, dent = 1) {
+  const cx = sx(0), cy = sy(-RM);
+  ctx.beginPath();
+  for (let i = 0; i < 720; i++) {
+    const a = i / 720 * 2 * Math.PI, ux = Math.cos(a), uy = Math.sin(a);
+    const h = uy > 0 && dent > 0 ? dent * craterSum(RM * ux, 0) : 0, r = (RM + h) * S;
+    i ? ctx.lineTo(cx + ux * r, cy - uy * r) : ctx.moveTo(cx + ux * r, cy - uy * r);
+  }
+  ctx.closePath();
+  g = Math.round(g);
+  ctx.fillStyle = `rgb(${g},${g},${g})`; ctx.fill();
+  ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
+}
+// After a rebuild: the intact disc, greying toward the terrain fill as the camera zooms in; alpha < 1 fades it out over terrain.
+function drawWholeMoon(a) {
+  ctx.save();
+  ctx.globalAlpha = a;
+  if (a < 1) { ctx.fillStyle = '#fff'; ctx.fillRect(-20, -20, W + 40, H + 40); }
+  drawDisc(lerp(handoverGrey(), 214, smooth(Math.log(0.8 * RM), Math.log(2.5 * RM), cam.logV)));
+  ctx.restore();
 }
 
 /* whole-Moon renderer, used once the view is wide enough after a shatter */
 function drawMoon() {
   const m = state.moon, t = m.t;
   const split = REDUCED || t >= SEP_T;
+  // rebuild progress (0 while shattering): glow, cracks and debris fade, pieces settle to the intact grey
+  const rb = m.phase === 'rebuilding' ? clamp(m.rt / REBUILD_T, 0, 1) : 0, eb = easeInOut(rb), fadeRb = rebuildFade();
   // at the hand-over the disc matches the terrain fill, then settles to light grey
-  const g0 = state.layers ? 167 : 214, gT = smooth(0.1, 1.2, t);
+  const g0 = handoverGrey(), gT = smooth(0.1, 1.2, t);
   const strokeLine = pts => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); };
   ctx.save();
   ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   if (!split) {
-    // intact disc, with the live crater pressed into the top
-    const cx = sx(0), cy = sy(-RM);
-    ctx.beginPath();
-    for (let i = 0; i < 720; i++) {
-      const a = i / 720 * 2 * Math.PI, ux = Math.cos(a), uy = Math.sin(a);
-      const h = uy > 0 ? craterSum(RM * ux, 0) : 0, r = (RM + h) * S;
-      i ? ctx.lineTo(cx + ux * r, cy - uy * r) : ctx.moveTo(cx + ux * r, cy - uy * r);
-    }
-    ctx.closePath();
-    const gd = Math.round(lerp(g0, 214, gT));
-    ctx.fillStyle = `rgb(${gd},${gd},${gd})`; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+    // intact disc, with the live crater pressed into the top (it heals during a rebuild)
+    drawDisc(lerp(lerp(g0, 214, gT), 214, eb), 1 - eb);
     // cracks grow from the impact site along the fracture lines
     const L = clamp((t - CRACK_T0) / (SEP_T - CRACK_T0), 0, 1) * m.crackMax;
-    if (L > 0) {
+    if (L > 0 && fadeRb > 0) {
+      ctx.globalAlpha = fadeRb;
       const paths = [];
       for (const c of m.cracks) {
         let rem = L - c.d0; if (rem <= 0) continue;
@@ -1464,15 +1540,16 @@ function drawMoon() {
       ctx.shadowColor = ACC; ctx.shadowBlur = 10;
       ctx.strokeStyle = accA(0.55); ctx.lineWidth = 4; paths.forEach(strokeLine);
       ctx.shadowBlur = 0; ctx.strokeStyle = ACC; ctx.lineWidth = 1.5; paths.forEach(strokeLine);
+      ctx.globalAlpha = 1;
     }
   } else {
-    const heat = Math.pow(clamp(1 - (REDUCED ? t : t - SEP_T) / GLOW_T, 0, 1), 1.3);
+    const heat = fadeRb * Math.pow(clamp(1 - (REDUCED ? t : t - SEP_T) / GLOW_T, 0, 1), 1.3);
     const gT2 = REDUCED ? 1 : smooth(0, 1, t - SEP_T);
     for (const f of m.fragments) {
       const c = Math.cos(f.rot), s = Math.sin(f.rot);
       const pts = f.pts.map(([x, y]) => [sx(f.cx + c * x - s * y), sy(f.cy + s * x + c * y)]);
       ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
-      const gd = Math.round(lerp(214, f.grey, gT2));
+      const gd = Math.round(lerp(lerp(214, f.grey, gT2), 214, eb));
       ctx.fillStyle = `rgb(${gd},${gd},${gd})`; ctx.fill();
       ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
       if (heat > 0.01) {
@@ -1488,12 +1565,15 @@ function drawMoon() {
         ctx.shadowBlur = 0;
       }
     }
+    // the reassembled pieces merge into the intact disc (no seams) just before the hand-back
+    const merge = smooth(0.85, 1, rb);
+    if (merge > 0) { ctx.globalAlpha = merge; drawDisc(214, 0); ctx.globalAlpha = 1; }
   }
   // debris
   const kD = ts => REDUCED ? driftK(6, DEBRIS_TAU) : driftK(ts, DEBRIS_TAU);
   for (const d of m.debris) {
     if (t < d.t0 && !REDUCED) continue;
-    const a = 1 - smooth(d.t0, DEBRIS_T, t); if (a <= 0.01) continue;
+    const a = fadeRb * (1 - smooth(d.t0, DEBRIS_T, t)); if (a <= 0.01) continue;
     const k = kD(t - d.t0), px = sx(d.x + d.vx * k), py = sy(d.y + d.vy * k);
     if (px < -5 || px > W + 5 || py < -5 || py > H + 5) continue;
     ctx.globalAlpha = a;
@@ -1576,13 +1656,24 @@ $('layers').addEventListener('change', e => { state.layers = e.target.checked; }
 $('refs').addEventListener('change', e => { state.refs = e.target.checked; });
 $('drop').addEventListener('click', dropNow);
 $('reset').addEventListener('click', resetSurface);
+$('rebuild').addEventListener('click', rebuildMoon);
 $('skip').addEventListener('click', skip);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') skip();
-  if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox')) { if (state.phase !== 'falling') dropNow(); }
+  const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox');
+  if ((e.key === 'd' || e.key === 'D') && plain) { if (state.phase !== 'falling') dropNow(); }
+  if ((e.key === 'r' || e.key === 'R') && plain && state.moon) rebuildMoon();
 });
 
-function setDisabled(on) { $('controls').disabled = on; }
+// Reset and Drop sit outside the fieldset (so Rebuild can share their row), so they are disabled explicitly.
+function setDisabled(on) { $('controls').disabled = on; $('reset').disabled = on; $('drop').disabled = on; }
+// Broken Moon: controls locked, Rebuild takes Drop's place and focus; and back again.
+function setBroken(on) {
+  setDisabled(on);
+  $('drop').hidden = on; $('rebuild').hidden = !on;
+  $('kbd').innerHTML = on ? 'Press <b>R</b> to rebuild the Moon' : 'Press <b>D</b> to drop · <b>Esc</b> skips a long fall';
+  $(on ? 'rebuild' : 'drop').focus();
+}
 
 function touched() {
   if (state.phase === 'falling') return;
@@ -1627,7 +1718,7 @@ requestAnimationFrame(frame);
 
 // test hook (read by tests/; not used by the page itself)
 window.LunarDrop = {
-  state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, refreshUI, makeFragments,
+  state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, rebuildMoon, refreshUI, makeFragments,
   get astShape() { return astShape; },
   constants: { G, RM, MU, DMAX, U_BIND },
 };
