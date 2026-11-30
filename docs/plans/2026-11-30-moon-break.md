@@ -4,7 +4,7 @@ Status: **in progress**
 Spec: `docs/specs/2026-11-30-moon-break-design.md` · Research: `docs/research/2026-11-30-moon-break.md`
 Branch: `feat/moon-break`
 
-- [ ] Task 1: Test infrastructure and `window.LunarDrop` test hook
+- [x] Task 1: Test infrastructure and `window.LunarDrop` test hook
 - [ ] Task 2: Shatter threshold, outcome, readouts and 1,000 km diameter slider
 - [ ] Task 3: Shatter scene: state, camera pull-back, whole-Moon renderer
 - [ ] Task 4: Rebuild the Moon: button swap, input lockout, reassembly, reset
@@ -31,6 +31,8 @@ Conventions: single self-contained `index.html`, vanilla JS + Canvas, no runtime
 - Browser: smoke test above.
 
 **Depends on:** nothing.
+
+> **Done** — merged in `9ffa5d0`. Test script uses `node --test "tests/*.test.js"` (Node 22 rejects a bare directory). Harness `querySelector` stubs don't parse `innerHTML`; extend if later tasks need real child structure.
 
 ---
 
