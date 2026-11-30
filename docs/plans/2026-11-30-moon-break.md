@@ -104,3 +104,5 @@ Conventions: single self-contained `index.html`, vanilla JS + Canvas, no runtime
 - Browser: full flow — shatter, rebuild, then a normal car drop works (one crater) with no page errors.
 
 **Depends on:** Task 3.
+
+> **Done** — merged in `146ab9c`. `.actions` moved outside the fieldset (Rebuild stays enabled; `setDisabled` disables Reset/Drop explicitly). `resetSurface()` while broken routes through rebuild. Added `cam.ret` so the camera keeps the surface in frame while zooming back in after a rebuild (screenshot-verified only).
