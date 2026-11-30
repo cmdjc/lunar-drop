@@ -520,7 +520,7 @@ function camTarget() {
   let x, y, alt, o, D;
   if (state.moon) {
     // whole-Moon view: centre the Moon mid-screen with room for drifting fragments
-    const V = Math.max(4.4 * RM, 8.8 * RM / aspect);
+    const V = Math.max(5.2 * RM, 5.6 * RM / aspect);
     return { x: 0, y: -RM - 0.3 * V, V, R: RM, w: 2 * RM }; // sy(−RM) = H/2
   }
   if (state.phase === 'falling') {
@@ -769,8 +769,9 @@ function impact() {
 /* ───────────────────────── shattered Moon ───────────────────────── */
 // Timeline (real seconds since impact): pull-back 0–0.8, cracks grow CRACK_T0–SEP_T, then the pieces drift apart.
 const CRACK_T0 = 0.6, SEP_T = 2.1, DRIFT_TAU = 2.2, DEBRIS_TAU = 3, GLOW_T = 10, DEBRIS_T = 12;
-// Drift distance factor: exponential approach to v·τ, then a slow logarithmic creep that never quite stops.
-const driftK = (ts, tau) => ts <= 0 ? 0 : tau * (1 - Math.exp(-ts / tau)) + 0.06 * tau * Math.log1p(ts / tau);
+// Drift distance factor: exponential approach to v·τ, then a slow creep that never quite stops
+// but is bounded (adds at most 0.2·τ), so fragment centroids stay within ~2.25 RM.
+const driftK = (ts, tau) => { if (ts <= 0) return 0; const x = ts / (3.8 * tau); return tau * (1 - Math.exp(-ts / tau)) + 0.2 * tau * x / (1 + x); };
 const polyLen = pts => { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return L; };
 
 // Split the Moon disc (centre (0, −RM), radius RM) into jagged pieces that tile it exactly.
