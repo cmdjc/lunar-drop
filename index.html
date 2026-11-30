@@ -1377,6 +1377,13 @@ refreshUI();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { refreshIcons(); });
 window.addEventListener('resize', () => refreshIcons());
 requestAnimationFrame(frame);
+
+// test hook (read by tests/; not used by the page itself)
+window.LunarDrop = {
+  state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, refreshUI,
+  get astShape() { return astShape; },
+  constants: { G, RM, MU, DMAX },
+};
 })();
 </script>
 </body>
