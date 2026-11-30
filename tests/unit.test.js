@@ -418,3 +418,24 @@ test('embedding impacts keep their existing body and have no projectile', () => 
   assert.equal(ev.proj, undefined);
   assert.equal(g.api.state.bodies.length, 1);
 });
+
+// ── Drop sites stay on the near side; no flat floor beyond the Moon's limb ──
+
+test('repeated huge drops keep the drop site well inside the Moon\'s limb', () => {
+  const g = asteroid({ d: 300000, v0: 30000, h: 100 }); // 600 km craters, the biggest non-shattering kind
+  const { RM } = g.api.constants;
+  for (let i = 0; i < 40; i++) {
+    g.click('drop');
+    for (let k = 0; k < 3600 && g.api.state.phase === 'falling'; k++) g.step(1 / 60);
+    assert.ok(Math.abs(g.api.state.nextX) <= 0.25 * RM + 1e-6, `next site ${g.api.state.nextX} m is within 0.25 RM`);
+  }
+  for (const c of g.api.state.craters) assert.ok(Math.abs(c.x) <= 0.25 * RM + 1e-6, `crater at ${c.x} m`);
+});
+
+test('beyond the limb the ground falls away instead of forming a flat floor', () => {
+  const { api } = loadGame();
+  const { RM } = api.constants;
+  assert.ok(api.groundY(0.99 * RM) > -RM, 'just inside the limb the surface is near the equator level');
+  assert.ok(api.groundY(1.05 * RM) < -10 * RM, 'past the limb there is no ground');
+  assert.ok(api.groundY(3 * RM) < -10 * RM);
+});
