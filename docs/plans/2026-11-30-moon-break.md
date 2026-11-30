@@ -1,6 +1,6 @@
 # Plan: the Moon breaks
 
-Status: **in progress**
+Status: **complete** — all 4 tasks merged; 35/35 tests pass; end-to-end UI run verified (shatter → R rebuild → car drop).
 Spec: `docs/specs/2026-11-30-moon-break-design.md` · Research: `docs/research/2026-11-30-moon-break.md`
 Branch: `feat/moon-break`
 
