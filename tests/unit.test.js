@@ -355,3 +355,66 @@ test('rebuildMoon is exposed on the test hook and is a no-op when the Moon is wh
   api.rebuildMoon();
   assert.equal(api.state.moon, null);
 });
+
+// ── Big impactors burn away from the contact edge instead of vanishing at once ──
+
+function dropToImpact(g) {
+  g.click('drop');
+  for (let i = 0; i < 60 * 60 && g.api.state.phase === 'falling'; i++) g.step(1 / 60);
+  assert.equal(g.api.state.phase, 'idle', 'impact happened');
+  return g.api.state.events[g.api.state.events.length - 1];
+}
+
+test('a large vaporising asteroid is consumed gradually from the contact edge', () => {
+  const g = asteroid({ d: 10000, v0: 15000, h: 100 });
+  assert.equal(g.api.predict().outcome, 'vapor');
+  const ev = dropToImpact(g);
+  assert.ok(ev.proj, 'the impact keeps the impactor as a projectile');
+  const h = ev.proj.obj.h;
+  assert.ok(ev.proj.pen < 0.2 * h, `barely consumed at contact (pen ${ev.proj.pen} of ${h})`);
+  assert.equal(ev.proj.done, false);
+  g.step(1.5);
+  const mid = ev.proj.pen;
+  assert.ok(mid > 0 && mid < h, `partly consumed after 1.5 s (pen ${mid} of ${h})`);
+  g.step(10);
+  assert.equal(ev.proj.done, true, 'fully consumed in the end');
+  assert.ok(ev.proj.pen <= h + 1e-9, 'never sinks past its own height');
+});
+
+test('a small vaporising asteroid is consumed almost at once', () => {
+  const g = asteroid({ d: 1, v0: 15000, h: 100 });
+  assert.equal(g.api.predict().outcome, 'vapor');
+  const ev = dropToImpact(g);
+  g.step(0.5);
+  assert.equal(ev.proj.done, true);
+});
+
+test('reduced motion: a vaporising asteroid is consumed immediately', () => {
+  const g = loadGame({ reducedMotion: true });
+  g.pick('picker', 'asteroid');
+  Object.assign(g.api.state.ast, { d: 10000, v0: 15000 });
+  g.api.state.height = 100;
+  g.api.refreshUI();
+  const ev = dropToImpact(g);
+  assert.equal(ev.proj.done, true);
+});
+
+test('a shattering asteroid also burns away, and its event outlives a long real-time burn', () => {
+  const g = asteroid({ d: 1e6, v0: 30000, h: 100 });
+  g.pick('modeGroup', 'real');
+  assert.equal(g.api.predict().outcome, 'shatter');
+  const ev = dropToImpact(g);
+  assert.ok(ev.proj && !ev.proj.done);
+  g.step(20); // real time: ~33 s to burn through 1,000 km at 30 km/s
+  assert.ok(g.api.state.events.includes(ev), 'event still alive while the impactor is burning');
+  assert.equal(ev.proj.done, false);
+  assert.ok(ev.proj.pen > 0.2 * ev.proj.obj.h);
+});
+
+test('embedding impacts keep their existing body and have no projectile', () => {
+  const g = asteroid({ mat: 'iron', d: 100, v0: 3000, h: 100 });
+  assert.equal(g.api.predict().outcome, 'embed');
+  const ev = dropToImpact(g);
+  assert.equal(ev.proj, undefined);
+  assert.equal(g.api.state.bodies.length, 1);
+});
