@@ -6,7 +6,7 @@ Branch: `feat/moon-break`
 
 - [x] Task 1: Test infrastructure and `window.LunarDrop` test hook
 - [x] Task 2: Shatter threshold, outcome, readouts and 1,000 km diameter slider
-- [ ] Task 3: Shatter scene: state, camera pull-back, whole-Moon renderer
+- [x] Task 3: Shatter scene: state, camera pull-back, whole-Moon renderer
 - [ ] Task 4: Rebuild the Moon: button swap, input lockout, reassembly, reset
 
 All tasks edit `index.html`, so they run **sequentially** (1 → 2 → 3 → 4). No parallel tasks.
@@ -70,7 +70,7 @@ Conventions: single self-contained `index.html`, vanilla JS + Canvas, no runtime
 - In `impact()`, for `outcome === 'shatter'`: run the normal hot event (crater, flash, rings, rays, 110 ejecta, no body), then set `state.moon = { phase: 'shattering', t: 0, seed, impactX, fragments }`. Announce "… The Moon shatters." Log entry marked hot. `state.aftermath` stays null for camera purposes (Moon view takes over).
 - Fragments: generated deterministically from a seed (mulberry32). Split the Moon disc (centre (0, −RM) in world coords, radius RM) into 10–14 jagged polygons, e.g. angular wedges from a point offset toward the impact site with noisy radial edges, plus 1–2 inner splits. Each fragment: `{ pts (world, relative to its centroid), cx, cy, vx, vy, rot, vrot }`. Velocity outward from the Moon centre, larger near the impact; speeds give a visible but framed drift. Drift decelerates (e.g. exponential to a small residual) so fragments stay roughly on screen.
 - Timeline (`state.moon.t`, real seconds): 0–0.8 s pull-back; 0.6–2.1 s cracks grow from the impact point (accent, glowing, branching polylines along fragment edges); ≥ 2.1 s fragments separate; edge glow cools over ~10 s; debris dots (≈150) spread and fade.
-- Camera: when `state.moon` is set, `camTarget()` returns the Moon-view target: x = 0, V = max(4.4·RM, 8.8·RM/aspect), and y such that the Moon centre sits mid-screen (`cam.y = −RM + 0.3·V`). Use the normal smoothing.
+- Camera: when `state.moon` is set, `camTarget()` returns the Moon-view target: x = 0, V = max(5.2·RM, 5.6·RM/aspect), and y such that the Moon centre sits mid-screen (`cam.y = −RM − 0.3·V`). Use the normal smoothing.
 - Rendering: in `draw()`, while `state.moon` is set and the view height ≥ 0.8·RM, skip terrain/props/bodies/pools and draw the whole-Moon scene instead (white background, grey disc/fragments, black 1.5 px outlines, accent crack/edge glow, debris). Below that view height keep drawing terrain so the pull-back starts seamlessly. Ruler and scale bar still draw (they work at any scale).
 - Reduced motion: cracks and separation shown immediately at a fixed final offset; no drift; no slow motion.
 - Expose `state.moon` via the hook (already via `state`).
@@ -82,6 +82,8 @@ Conventions: single self-contained `index.html`, vanilla JS + Canvas, no runtime
 - Browser: drop a 1,000 km stony asteroid at 30 km/s; after impact + 3 s, `state.moon.phase === 'shattering'`, no page errors; take a screenshot to `test-results/shatter.png` (ignored by git) for manual review.
 
 **Depends on:** Task 2.
+
+> **Done** — merged in `c40fc83`. Camera y sign corrected (−0.3·V) and framing tightened to max(5.2·RM, 5.6·RM/aspect) after review. Fragments carry `x0`/`y0` (original centroids) for Task 4's rebuild. Fragment creep is bounded (centroids ≤ ~2.23 RM). `dropNow()` already returns early while `state.moon` is set.
 
 ---
 
