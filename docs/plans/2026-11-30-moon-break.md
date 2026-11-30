@@ -5,7 +5,7 @@ Spec: `docs/specs/2026-11-30-moon-break-design.md` · Research: `docs/research/2
 Branch: `feat/moon-break`
 
 - [x] Task 1: Test infrastructure and `window.LunarDrop` test hook
-- [ ] Task 2: Shatter threshold, outcome, readouts and 1,000 km diameter slider
+- [x] Task 2: Shatter threshold, outcome, readouts and 1,000 km diameter slider
 - [ ] Task 3: Shatter scene: state, camera pull-back, whole-Moon renderer
 - [ ] Task 4: Rebuild the Moon: button swap, input lockout, reassembly, reset
 
@@ -57,6 +57,8 @@ Conventions: single self-contained `index.html`, vanilla JS + Canvas, no runtime
 - Readouts: speed note text `shatters the Moon`; energy note contains `Moon-breaking energy` for the shatter case and `TNT` for the car.
 
 **Depends on:** Task 1.
+
+> **Done** — merged in `f9ac286`. Extras: energy note uses ×10ⁿ above 10⁶×; non-shatter energies never display 100% (capped at 99.9%). Interim `vaporLike` handling in `impact()` is for Task 3 to replace.
 
 ---
 
