@@ -135,3 +135,79 @@ test('dropping a Moon-shattering asteroid completes without error and embeds no 
   assert.equal(api.state.bodies.length, 0);
   step(5); // let the aftermath play
 });
+
+// ── Task 3: shatter scene ──
+
+// Drop a Moon-shattering asteroid and step until it hits.
+function shatter(opts = {}) {
+  const g = loadGame(opts);
+  g.pick('picker', 'asteroid');
+  Object.assign(g.api.state.ast, { d: 1e6, v0: 30000 });
+  g.api.state.height = 100;
+  g.api.refreshUI();
+  g.click('drop');
+  for (let i = 0; i < 600 && g.api.state.phase === 'falling'; i++) g.step(0.1);
+  assert.equal(g.api.state.phase, 'idle');
+  return g;
+}
+const polyArea = pts => {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length]; a += x0 * y1 - x1 * y0; }
+  return Math.abs(a) / 2;
+};
+const centreDist = (f, RM) => Math.hypot(f.cx, f.cy + RM);
+
+test('a shatter impact breaks the Moon into 10-14 fragments, embeds no body and announces it', () => {
+  const { api, els } = shatter();
+  const m = api.state.moon;
+  assert.ok(m, 'state.moon should be set');
+  assert.equal(m.phase, 'shattering');
+  assert.ok(m.fragments.length >= 10 && m.fragments.length <= 14, `fragments: ${m.fragments.length}`);
+  assert.ok(Array.isArray(m.debris) && m.debris.length > 0, 'debris');
+  assert.equal(typeof m.seed, 'number');
+  assert.equal(api.state.bodies.length, 0);
+  assert.equal(api.state.aftermath, null);
+  assert.match(els.live.textContent, /shatters/);
+  assert.doesNotMatch(els.live.textContent, /shatters the Moon\. The Moon shatters/);
+});
+
+test('makeFragments is deterministic per seed', () => {
+  const { api } = loadGame();
+  const a = api.makeFragments(0.25, 1000), b = api.makeFragments(0.25, 1000);
+  assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)));
+  const c = api.makeFragments(0.75, 1000);
+  assert.notDeepEqual(JSON.parse(JSON.stringify(a)).map(f => f.pts), JSON.parse(JSON.stringify(c)).map(f => f.pts));
+});
+
+test('fragments tile the Moon disc', () => {
+  const { api } = loadGame();
+  const RM = api.constants.RM;
+  for (const seed of [0.1, 0.42, 0.9]) {
+    const fr = api.makeFragments(seed, 0);
+    assert.ok(fr.length >= 10 && fr.length <= 14, `fragments: ${fr.length}`);
+    const area = fr.reduce((s, f) => s + polyArea(f.pts), 0);
+    const disc = Math.PI * RM * RM;
+    assert.ok(Math.abs(area - disc) / disc < 0.03, `area ratio ${area / disc}`);
+    for (const f of fr) assert.ok(centreDist(f, RM) < RM, `centroid at ${centreDist(f, RM)}`);
+  }
+});
+
+test('fragments drift outward from the Moon centre', () => {
+  const { api, step } = shatter();
+  const RM = api.constants.RM;
+  const d0 = api.state.moon.fragments.map(f => centreDist(f, RM));
+  step(5);
+  api.state.moon.fragments.forEach((f, i) => assert.ok(centreDist(f, RM) > d0[i], `fragment ${i}: ${d0[i]} -> ${centreDist(f, RM)}`));
+  for (const f of api.state.moon.fragments) assert.ok([f.cx, f.cy, f.rot].every(Number.isFinite));
+});
+
+test('reduced motion shows the final separated layout at once, without drift', () => {
+  const { api, step } = shatter({ reducedMotion: true });
+  const RM = api.constants.RM;
+  const fresh = api.makeFragments(api.state.moon.seed, api.state.moon.impactX);
+  const fr = api.state.moon.fragments;
+  fr.forEach((f, i) => assert.ok(centreDist(f, RM) > centreDist(fresh[i], RM) + 0.1 * RM, `fragment ${i} not separated`));
+  const before = fr.map(f => [f.cx, f.cy, f.rot]);
+  step(2);
+  fr.forEach((f, i) => assert.deepEqual([f.cx, f.cy, f.rot], before[i]));
+});
