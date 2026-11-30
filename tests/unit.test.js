@@ -107,6 +107,18 @@ test('energy note shows a percentage of Moon-breaking energy below 1×', () => {
   assert.equal(els.roEnergyN.textContent, `${Number(pct.toPrecision(2))}% of Moon-breaking energy`);
 });
 
+test('energy note just below the threshold never reads 100%', () => {
+  const { api, els } = asteroid({ d: 1e6, v0: 13000, h: 100 });
+  const p0 = api.predict();
+  api.state.ast.v0 = p0.v * Math.sqrt(0.999 * api.constants.U_BIND / p0.E);
+  api.refreshUI();
+  const p = api.predict();
+  assert.ok(p.E < api.constants.U_BIND, `E ${p.E} should be below U_BIND`);
+  assert.notEqual(p.outcome, 'shatter');
+  assert.match(els.roEnergyN.textContent, /% of Moon-breaking energy$/);
+  assert.doesNotMatch(els.roEnergyN.textContent, /100%/);
+});
+
 test('energy note for the default car is still in TNT', () => {
   const { els } = loadGame();
   assert.match(els.roEnergyN.textContent, /TNT/);

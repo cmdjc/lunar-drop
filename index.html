@@ -298,7 +298,7 @@ function fmtTNT(E) {
 function fmtEnergyNote(E) {
   const r = E / U_BIND;
   if (r < 0.01) return fmtTNT(E);
-  if (r < 1) return fmtNum(r * 100, 2) + '% of Moon-breaking energy';
+  if (r < 1) return (sig(r * 100, 2) >= 100 ? '99.9' : fmtNum(r * 100, 2)) + '% of Moon-breaking energy'; // never round a non-shatter up to 100%
   return (r < 1e6 ? fmtNum(r, 2) : pow10(r, 2)) + '× Moon-breaking energy';
 }
 function fmtMass(m) {
