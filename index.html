@@ -425,7 +425,7 @@ const state = {
   ast: { mat: 'stony', d: 50, shape: 'lumpy', seed: 7, v0: 15000 },
   craters: [], bodies: [], events: [],
   nextX: 0, phase: 'idle', aftermath: null, fall: null,
-  drops: 0, rateNow: 1, shake: 0,
+  drops: 0, rateNow: 1, shake: 0, moon: null,
 };
 let astShape = makeAsteroidShape(state.ast.seed, state.ast.shape);
 
@@ -518,6 +518,11 @@ resize();
 function camTarget() {
   const aspect = W / H;
   let x, y, alt, o, D;
+  if (state.moon) {
+    // whole-Moon view: centre the Moon mid-screen with room for drifting fragments
+    const V = Math.max(4.4 * RM, 8.8 * RM / aspect);
+    return { x: 0, y: -RM - 0.3 * V, V, R: RM, w: 2 * RM }; // sy(−RM) = H/2
+  }
   if (state.phase === 'falling') {
     const f = state.fall; x = f.x; y = f.ground; alt = f.alt; o = f.pred.obj; D = f.pred.D;
   } else if (state.aftermath) {
@@ -531,7 +536,7 @@ function camTarget() {
 function updateCamera(dt) {
   const t = camTarget();
   if (!cam.init) { cam.x = t.x; cam.y = t.y; cam.logV = Math.log(t.V); cam.focusR = t.R; cam.focusW = t.w; cam.init = true; }
-  const k = state.phase === 'falling' ? 9 : 3.2;
+  const k = state.phase === 'falling' ? 9 : state.moon ? 3.6 : 3.2;
   const a = 1 - Math.exp(-k * dt), b = 1 - Math.exp(-Math.max(k, 5) * dt);
   cam.logV += (Math.log(t.V) - cam.logV) * a;
   cam.x += (t.x - cam.x) * b;
@@ -701,7 +706,7 @@ function drawProp(c, p, cx, by, Sc) {
 
 /* ───────────────────────── impact ───────────────────────── */
 function dropNow() {
-  if (state.phase === 'falling') return;
+  if (state.phase === 'falling' || state.moon) return;
   const pred = predict();
   state.aftermath = null;
   const x = state.nextX;
@@ -715,7 +720,7 @@ function impact() {
   const x = f.x, y0 = groundY(x);
   const D = p.D, R = D / 2, d = 0.2 * D, rim = 0.04 * D;
   const hot = p.hot, I = p.I;
-  const vaporLike = p.outcome === 'vapor' || p.outcome === 'shatter'; // shatter: interim until the shatter scene lands
+  const vaporLike = p.outcome === 'vapor' || p.outcome === 'shatter'; // shatter: full hot event, no body
   const crater = { x, R, d, rim, e: REDUCED ? 1 : 0, heat: hot ? 1 : 0, I, pool: hot ? (vaporLike ? 0.28 : 0.12) : 0 };
   const idx = state.craters.length;
   // ejecta
@@ -748,13 +753,163 @@ function impact() {
   state.fall = null;
   state.aftermath = ev;
   state.nextX = x + (Math.random() * 2 - 1) * 0.6 * D;
+  if (p.outcome === 'shatter') {
+    // the Moon view takes over the camera
+    state.aftermath = null;
+    const seed = Math.random();
+    const g = shatterGeometry(seed, x);
+    carveFragments(g.fragments);
+    state.moon = { phase: 'shattering', t: 0, seed, impactX: x, fragments: g.fragments, cracks: g.cracks, crackMax: g.crackMax, debris: makeDebris(seed, g) };
+    updateMoon(0);
+  }
   setDisabled(false);
   announce(p, o);
 }
 
+/* ───────────────────────── shattered Moon ───────────────────────── */
+// Timeline (real seconds since impact): pull-back 0–0.8, cracks grow CRACK_T0–SEP_T, then the pieces drift apart.
+const CRACK_T0 = 0.6, SEP_T = 2.1, DRIFT_TAU = 2.2, DEBRIS_TAU = 3, GLOW_T = 10, DEBRIS_T = 12;
+// Drift distance factor: exponential approach to v·τ, then a slow logarithmic creep that never quite stops.
+const driftK = (ts, tau) => ts <= 0 ? 0 : tau * (1 - Math.exp(-ts / tau)) + 0.06 * tau * Math.log1p(ts / tau);
+const polyLen = pts => { let L = 0; for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return L; };
+
+// Split the Moon disc (centre (0, −RM), radius RM) into jagged pieces that tile it exactly.
+// Wedges radiate from a hub offset toward the impact; neighbouring wedges share one noisy edge;
+// the largest one or two wedges get an extra cross cut. Deterministic per seed.
+function shatterGeometry(seed, impactX) {
+  const rnd = mulberry32(Math.floor(seed * 4294967296) ^ 0x5eed);
+  const CY = -RM;
+  const th = Math.asin(clamp(impactX / RM, -1, 1));
+  const aI = Math.atan2(Math.cos(th), Math.sin(th)); // direction of the impact site from the centre
+  const hub = [0.35 * RM * Math.cos(aI), CY + 0.35 * RM * Math.sin(aI)];
+  const nW = 10 + Math.floor(rnd() * 2), SEG = 6;
+  // boundaries: noisy polylines from the hub to the rim; boundary 0 runs exactly to the impact site
+  const bounds = [];
+  for (let k = 0; k < nW; k++) {
+    const a = aI + 2 * Math.PI * k / nW + (k ? (rnd() - .5) * 0.55 * 2 * Math.PI / nW : 0);
+    const ux = Math.cos(a), uy = Math.sin(a);
+    const px = hub[0], py = hub[1] - CY, pu = px * ux + py * uy;
+    const t = -pu + Math.sqrt(pu * pu - (px * px + py * py) + RM * RM);
+    const pts = [];
+    for (let j = 0; j <= SEG; j++) {
+      const s = j / SEG, n = (j && j < SEG) ? (rnd() - .5) * 2 * 0.07 * t * Math.sin(Math.PI * s) : 0;
+      pts.push([hub[0] + ux * t * s - uy * n, hub[1] + uy * t * s + ux * n]);
+    }
+    const e = pts[SEG];
+    bounds.push({ pts, ea: Math.atan2(e[1] - CY, e[0]) });
+  }
+  // rim arc between two boundary ends, counter-clockwise, interior points only
+  const arc = (a0, a1) => {
+    let da = a1 - a0; while (da <= 0) da += 2 * Math.PI;
+    const n = Math.max(1, Math.ceil(da / (3 * Math.PI / 180)));
+    const out = [];
+    for (let i = 1; i < n; i++) { const a = a0 + da * i / n; out.push([RM * Math.cos(a), CY + RM * Math.sin(a)]); }
+    return out;
+  };
+  const area = poly => { let s = 0; for (let i = 0; i < poly.length; i++) { const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length]; s += x0 * y1 - x1 * y0; } return s / 2; };
+  // pieces: { v: vertices, fr: fracture flag per edge i→i+1 }
+  const pieces = [];
+  const wedges = [];
+  for (let k = 0; k < nW; k++) {
+    const A = bounds[k], B = bounds[(k + 1) % nW], rim = arc(A.ea, B.ea);
+    const v = [...A.pts, ...rim, ...B.pts.slice(1).reverse()];
+    const fr = [...Array(SEG).fill(1), ...Array(rim.length + 1).fill(0), ...Array(SEG).fill(1)];
+    wedges.push({ k, A, B, rim, v, fr, area: area(v) });
+  }
+  const nSplit = 1 + Math.floor(rnd() * 2);
+  const split = new Set([...wedges].sort((p, q) => q.area - p.area).slice(0, nSplit).map(w => w.k));
+  const cracks = [];
+  const trunk = bounds[0].pts.slice().reverse(), trunkL = polyLen(trunk);
+  cracks.push({ pts: trunk, d0: 0 });
+  for (let k = 1; k < nW; k++) cracks.push({ pts: bounds[k].pts, d0: trunkL });
+  for (const w of wedges) {
+    if (!split.has(w.k)) { pieces.push({ v: w.v, fr: w.fr }); continue; }
+    const j = 2 + Math.floor(rnd() * 3); // 2..4 of SEG
+    const p0 = w.A.pts[j], p1 = w.B.pts[j], L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const nx = -(p1[1] - p0[1]) / L, ny = (p1[0] - p0[0]) / L;
+    const mid = [];
+    for (let i = 1; i < 4; i++) {
+      const s = i / 4, n = (rnd() - .5) * 2 * 0.12 * L * Math.sin(Math.PI * s);
+      mid.push([lerp(p0[0], p1[0], s) + nx * n, lerp(p0[1], p1[1], s) + ny * n]);
+    }
+    const inner = [...w.A.pts.slice(0, j + 1), ...mid, ...w.B.pts.slice(1, j + 1).reverse()];
+    pieces.push({ v: inner, fr: Array(inner.length).fill(1) });
+    const outer = [...w.A.pts.slice(j), ...w.rim, ...w.B.pts.slice(j).reverse(), ...mid.slice().reverse()];
+    const nA = SEG - j, nB = SEG - j;
+    pieces.push({ v: outer, fr: [...Array(nA).fill(1), ...Array(w.rim.length + 1).fill(0), ...Array(nB + mid.length + 1).fill(1)] });
+    cracks.push({ pts: [p0, ...mid, p1], d0: trunkL + polyLen(w.A.pts.slice(0, j + 1)) });
+  }
+  const crackMax = Math.max(...cracks.map(c => c.d0 + polyLen(c.pts)));
+  // fragments: centroid-relative polygons with outward drift, faster near the impact
+  const fragments = pieces.map(({ v, fr }) => {
+    let A2 = 0, gx = 0, gy = 0;
+    for (let i = 0; i < v.length; i++) {
+      const [x0, y0] = v[i], [x1, y1] = v[(i + 1) % v.length], c = x0 * y1 - x1 * y0;
+      A2 += c; gx += (x0 + x1) * c; gy += (y0 + y1) * c;
+    }
+    const cx = gx / (3 * A2), cy = gy / (3 * A2);
+    const dx = cx, dy = cy - CY, dl = Math.hypot(dx, dy) || 1;
+    const ux = dl > 1 ? dx / dl : Math.cos(aI), uy = dl > 1 ? dy / dl : Math.sin(aI);
+    const near = (1 + ux * Math.cos(aI) + uy * Math.sin(aI)) / 2;
+    const disp = RM * (0.68 + 0.4 * near) * (0.9 + 0.2 * rnd());
+    const g = Math.round(203 + rnd() * 18);
+    return {
+      pts: v.map(([x, y]) => [x - cx, y - cy]), fr, cx, cy, x0: cx, y0: cy,
+      vx: ux * disp / DRIFT_TAU, vy: uy * disp / DRIFT_TAU,
+      rot: 0, vrot: (rnd() < .5 ? -1 : 1) * (0.06 + 0.3 * rnd()) / DRIFT_TAU,
+      grey: g,
+    };
+  });
+  return { fragments, cracks, crackMax };
+}
+const makeFragments = (seed, impactX) => shatterGeometry(seed, impactX).fragments;
+
+// Debris: a spray from the impact site at once, then dust from the cracks when the pieces part.
+function makeDebris(seed, g) {
+  const rnd = mulberry32(Math.floor(seed * 4294967296) ^ 0xdeb5);
+  const site = g.cracks[0].pts[0], aI = Math.atan2(site[1] + RM, site[0]);
+  const out = [];
+  for (let i = 0; i < 150; i++) {
+    let x, y, a, disp, t0;
+    if (i < 90) {
+      x = site[0]; y = site[1]; t0 = 0;
+      a = aI + (rnd() - .5) * 2.4; disp = RM * (0.25 + 1.3 * rnd() * rnd());
+    } else {
+      const c = g.cracks[Math.floor(rnd() * g.cracks.length)], q = c.pts[Math.floor(rnd() * c.pts.length)];
+      x = q[0]; y = q[1]; t0 = SEP_T;
+      a = Math.atan2(y + RM, x) + (rnd() - .5) * 1.2; disp = RM * (0.15 + 0.7 * rnd());
+    }
+    out.push({ x, y, vx: Math.cos(a) * disp / DEBRIS_TAU, vy: Math.sin(a) * disp / DEBRIS_TAU, t0, r: 1.4 + rnd() * 1.4 });
+  }
+  return out;
+}
+
+// Press the final crater shape into the fragment rims so the dent survives the break-up.
+function carveFragments(fragments) {
+  for (const f of fragments) for (const p of f.pts) {
+    const wx = f.cx + p[0], wy = f.cy + p[1];
+    if (wy <= -RM || Math.hypot(wx, wy + RM) < RM * 0.999) continue;
+    let h = 0;
+    for (const c of state.craters) h += craterOne(c.e < 1 ? Object.assign({}, c, { e: 1 }) : c, wx);
+    if (!h) continue;
+    const r = Math.hypot(wx, wy + RM);
+    p[0] += wx / r * h; p[1] += (wy + RM) / r * h;
+  }
+}
+
+function updateMoon(dt) {
+  const m = state.moon;
+  m.t += dt;
+  const k = REDUCED ? driftK(10, DRIFT_TAU) : driftK(m.t - SEP_T, DRIFT_TAU);
+  for (const f of m.fragments) {
+    f.cx = f.x0 + f.vx * k; f.cy = f.y0 + f.vy * k; f.rot = f.vrot * k;
+  }
+}
+
 const OUTCOME_TEXT = { shatter: 'shatters the Moon', vapor: 'vaporizes', embed: 'embeds, glowing', punch: 'punches through', rest: '' };
 function announce(p, o) {
-  const msg = `${o.name} hit at ${fmtSpeed(p.v)} with ${fmtEnergy(p.E)}. Crater ${fmtLen(p.D, 2)} wide.` + (p.hot ? ` It ${OUTCOME_TEXT[p.outcome].replace('embeds, glowing', 'embeds, glowing hot')}.` : '');
+  const tail = !p.hot ? '' : p.outcome === 'shatter' ? ' The Moon shatters.' : ` It ${OUTCOME_TEXT[p.outcome].replace('embeds, glowing', 'embeds, glowing hot')}.`;
+  const msg = `${o.name} hit at ${fmtSpeed(p.v)} with ${fmtEnergy(p.E)}. Crater ${fmtLen(p.D, 2)} wide.` + tail;
   $('live').textContent = msg;
   const li = document.createElement('li');
   if (p.hot) li.className = 'hot';
@@ -815,6 +970,7 @@ function update(dt) {
   }
   state.events = state.events.filter(e => !e.done);
   for (const b of state.bodies) b.t += dt * (b.ev && !b.ev.done ? b.ev.s : 1);
+  if (state.moon) updateMoon(dt);
   state.shake *= Math.exp(-dt * 5);
 
   // time note
@@ -1250,19 +1406,100 @@ function draw() {
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
   ctx.save();
   if (state.shake > 0.05) ctx.translate((Math.random() - .5) * state.shake * 2, (Math.random() - .5) * state.shake * 2);
-  computeColumns();
-  if (state.refs) drawProps();
-  drawBodies('body');
-  drawGround();
-  drawPools();
-  drawBodies('punch');
-  if (state.layers) drawLayerLabels();
-  drawFaller();
+  const moonView = state.moon && Math.exp(cam.logV) >= 0.8 * RM;
+  if (moonView) drawMoon();
+  else {
+    computeColumns();
+    if (state.refs) drawProps();
+    drawBodies('body');
+    drawGround();
+    drawPools();
+    drawBodies('punch');
+    if (state.layers) drawLayerLabels();
+    drawFaller();
+  }
   drawEvents();
   ctx.restore();
   drawRuler();
   drawScaleBar();
-  drawHorizonNote();
+  if (!moonView) drawHorizonNote();
+}
+
+/* whole-Moon renderer, used once the view is wide enough after a shatter */
+function drawMoon() {
+  const m = state.moon, t = m.t;
+  const split = REDUCED || t >= SEP_T;
+  // at the hand-over the disc matches the terrain fill, then settles to light grey
+  const g0 = state.layers ? 167 : 214, gT = smooth(0.1, 1.2, t);
+  const strokeLine = pts => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); };
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (!split) {
+    // intact disc, with the live crater pressed into the top
+    const cx = sx(0), cy = sy(-RM);
+    ctx.beginPath();
+    for (let i = 0; i < 720; i++) {
+      const a = i / 720 * 2 * Math.PI, ux = Math.cos(a), uy = Math.sin(a);
+      const h = uy > 0 ? craterSum(RM * ux, 0) : 0, r = (RM + h) * S;
+      i ? ctx.lineTo(cx + ux * r, cy - uy * r) : ctx.moveTo(cx + ux * r, cy - uy * r);
+    }
+    ctx.closePath();
+    const gd = Math.round(lerp(g0, 214, gT));
+    ctx.fillStyle = `rgb(${gd},${gd},${gd})`; ctx.fill();
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+    // cracks grow from the impact site along the fracture lines
+    const L = clamp((t - CRACK_T0) / (SEP_T - CRACK_T0), 0, 1) * m.crackMax;
+    if (L > 0) {
+      const paths = [];
+      for (const c of m.cracks) {
+        let rem = L - c.d0; if (rem <= 0) continue;
+        const out = [[sx(c.pts[0][0]), sy(c.pts[0][1])]];
+        for (let i = 1; i < c.pts.length && rem > 0; i++) {
+          const [x0, y0] = c.pts[i - 1], [x1, y1] = c.pts[i], seg = Math.hypot(x1 - x0, y1 - y0), f = Math.min(1, rem / seg);
+          out.push([sx(lerp(x0, x1, f)), sy(lerp(y0, y1, f))]); rem -= seg;
+        }
+        paths.push(out);
+      }
+      ctx.shadowColor = ACC; ctx.shadowBlur = 10;
+      ctx.strokeStyle = accA(0.55); ctx.lineWidth = 4; paths.forEach(strokeLine);
+      ctx.shadowBlur = 0; ctx.strokeStyle = ACC; ctx.lineWidth = 1.5; paths.forEach(strokeLine);
+    }
+  } else {
+    const heat = Math.pow(clamp(1 - (REDUCED ? t : t - SEP_T) / GLOW_T, 0, 1), 1.3);
+    const gT2 = REDUCED ? 1 : smooth(0, 1, t - SEP_T);
+    for (const f of m.fragments) {
+      const c = Math.cos(f.rot), s = Math.sin(f.rot);
+      const pts = f.pts.map(([x, y]) => [sx(f.cx + c * x - s * y), sy(f.cy + s * x + c * y)]);
+      ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+      const gd = Math.round(lerp(214, f.grey, gT2));
+      ctx.fillStyle = `rgb(${gd},${gd},${gd})`; ctx.fill();
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+      if (heat > 0.01) {
+        // glowing fracture edges, cooling
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          if (!f.fr[i]) continue;
+          const a = pts[i], b = pts[(i + 1) % pts.length];
+          ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+        }
+        ctx.shadowColor = ACC; ctx.shadowBlur = 12 * heat;
+        ctx.strokeStyle = accA(heat); ctx.lineWidth = 1.5 + 1.5 * heat; ctx.stroke();
+        ctx.shadowBlur = 0;
+      }
+    }
+  }
+  // debris
+  const kD = ts => REDUCED ? driftK(6, DEBRIS_TAU) : driftK(ts, DEBRIS_TAU);
+  for (const d of m.debris) {
+    if (t < d.t0 && !REDUCED) continue;
+    const a = 1 - smooth(d.t0, DEBRIS_T, t); if (a <= 0.01) continue;
+    const k = kD(t - d.t0), px = sx(d.x + d.vx * k), py = sy(d.y + d.vy * k);
+    if (px < -5 || px > W + 5 || py < -5 || py > H + 5) continue;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = mixRGB(ACC_RGB, [90, 90, 90], smooth(0, 4, t - d.t0));
+    ctx.fillRect(px - d.r / 2, py - d.r / 2, d.r, d.r);
+  }
+  ctx.restore();
 }
 
 let last = performance.now();
@@ -1389,7 +1626,7 @@ requestAnimationFrame(frame);
 
 // test hook (read by tests/; not used by the page itself)
 window.LunarDrop = {
-  state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, refreshUI,
+  state, predict, computeFall, craterWidth, dropNow, impact, skip, resetSurface, refreshUI, makeFragments,
   get astShape() { return astShape; },
   constants: { G, RM, MU, DMAX, U_BIND },
 };
